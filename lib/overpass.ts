@@ -12,13 +12,20 @@ const ENDPOINTS = [
 const CUISINE_RE =
   "halal|pakistani|afghan|middle_eastern|lebanese|turkish|arab|persian|iranian|kebab|shawarma|falafel|" +
   "bangladeshi|somali|egyptian|syrian|moroccan|uyghur|iraqi|yemeni|malaysian|indonesian|indian|biryani|" +
-  "palestinian|jordanian|tunisian|algerian|sudanese|uzbek|donair";
+  "palestinian|jordanian|tunisian|algerian|sudanese|uzbek|donair|kurdish|bosnian|albanian|azerbaijani|" +
+  "maghreb|oriental|couscous|tajine|d[öo]ner|kebap|lahmacun|pide";
+
+/** Includes the spellings used across Europe (helal, hallal, халяль, döner, kebap...). */
+const HALAL_WORDS = "halal|halaal|hallal|helal|zabiha|dhabiha|حلال|халяль";
 
 const NAME_RE =
-  "halal|zabiha|shawarma|shawerma|kebab|kabob|kabab|biryani|karahi|tandoori|falafel|donair|doner|" +
-  "afghan|lahore|karachi|peshawar|kabul|istanbul|damascus|beirut|mandi|nihari|bbq hut|desi|dhaba";
+  `${HALAL_WORDS}|shawarma|shawerma|schawarma|chawarma|kebab|kebap|kabob|kabab|biryani|karahi|tandoori|` +
+  "falafel|donair|doner|döner|dürüm|durum|lahmacun|afghan|lahore|karachi|peshawar|kabul|istanbul|damascus|" +
+  "beirut|mandi|nihari|bbq hut|desi|dhaba|peri peri|piri piri";
 
-const STORE_NAME_RE = "halal|zabiha|iqbal|madina|medina|desi|bazaar|bazar|middle east|afghan|pakistan";
+const STORE_NAME_RE =
+  `${HALAL_WORDS}|iqbal|madina|medina|desi|bazaar|bazar|basar|middle east|afghan|pakistan|orient|` +
+  "istanbul|anatolia|anadolu|maghreb|marrakech|sultan";
 
 const FOOD_AMENITY = "^(restaurant|fast_food|cafe|food_court)$";
 const FOOD_SHOP = "^(supermarket|convenience|greengrocer|deli|grocery|food|spices|bakery)$";

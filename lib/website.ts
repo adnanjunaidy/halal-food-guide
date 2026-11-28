@@ -6,12 +6,12 @@ const MAX_SUBPAGES = 3;
 const MAX_CHARS_PER_PLACE = 2200;
 
 /** Words that count as a halal claim. No match anywhere means nothing to classify. */
-export const HALAL_RE = /halal|zabiha|zabihah|dhabiha|dhabihah|حلال/i;
+export const HALAL_RE = /halal|halaal|hallal|helal|zabiha|zabihah|dhabiha|dhabihah|حلال|халяль/i;
 const HALAL_RE_G = new RegExp(HALAL_RE.source, "gi");
 
 /** Signals that a kitchen is not exclusively halal. Only reported next to a halal claim. */
 const NON_HALAL_RE_G =
-  /\b(pork|bacon|ham|pepperoni|prosciutto|chorizo|pancetta|wine|beer|cocktails?|liquor|sake|licensed|lcbo)\b/gi;
+  /\b(pork|bacon|ham|pepperoni|prosciutto|chorizo|pancetta|wine|beer|cocktails?|liquor|sake|licensed|lcbo|alcohol|alkohol|schwein\w*|schinken|speck|bier|wein|porc|jambon|lardons?|bi[eè]re|vin|cerdo|jam[oó]n|cerveza|vino|maiale|birra|varkens\w*|spek|wijn)\b/gi;
 
 /** Hosts that only serve login walls or are not the business's own site. */
 const SKIP_HOSTS =
@@ -118,10 +118,10 @@ function findSubpages(html: string, baseUrl: string): string[] {
     if (key === base.toString() || target.pathname === "/" || target.pathname === base.pathname) continue;
     const hay = `${target.pathname} ${m[2].replace(/<[^>]+>/g, " ")}`.toLowerCase();
     let score = 0;
-    if (/halal|zabiha|certif/.test(hay)) score = 5;
-    else if (/faq|frequently/.test(hay)) score = 4;
-    else if (/about|our[- ]story|who[- ]we/.test(hay)) score = 3;
-    else if (/menu|food/.test(hay)) score = 2;
+    if (/halal|helal|hallal|zabiha|certif|zertifi/.test(hay)) score = 5;
+    else if (/faq|frequently|h[äa]ufig|questions|preguntas|domande|vragen/.test(hay)) score = 4;
+    else if (/about|our[- ]story|who[- ]we|[üu]ber[- ]uns|a[- ]propos|qui[- ]sommes|sobre|chi[- ]siamo|over[- ]ons|om[- ]oss/.test(hay)) score = 3;
+    else if (/menu|food|speisekarte|carte|carta|kaart|meny/.test(hay)) score = 2;
     if (score > (scored.get(key) ?? 0)) scored.set(key, score);
   }
   return [...scored.entries()]

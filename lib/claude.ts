@@ -55,9 +55,10 @@ Rules:
 - A place whose own name contains "Halal" with no other evidence is at most "halal_options" with low confidence, or "unclear".
 - A bare "halal" mention with no statement about the whole menu is "halal_options", not "fully_halal".
 - confidence is 0-1: how sure you are of the label. Use 0.9+ only for explicit, first-party statements.
-- evidence: one sentence explaining the label, quoting or paraphrasing the source.
+- The sources may be in any language (halal is also written helal, hallal, حلال, халяль). Read them in their own language.
+- evidence: one sentence in English explaining the label, quoting or paraphrasing the source.
 - source_url: the "url" of the source the evidence came from, copied exactly, or null if it came only from the name.
-- certifier: the halal certifying body if one is named (e.g. HMA, ISNA Canada, IFANCA), else null.
+- certifier: the halal certifying body if one is named (e.g. HMA, IFANCA, HFSAA, HMC, HFA, AVS, Halal Control), else null.
 
 Return a JSON array with exactly one object per place, in the same order:
 [{"id":"p1","label":"...","confidence":0.0,"evidence":"...","source_url":"...","certifier":null}]
