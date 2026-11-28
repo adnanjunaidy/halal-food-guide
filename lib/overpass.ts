@@ -65,8 +65,8 @@ function buildNameQuery(name: string, lat: number, lon: number, radiusM: number)
   const re = name.trim().slice(0, 60).replace(/[^\p{L}\p{N} ]/gu, ".").replace(/ +/g, " ");
   return `[out:json][timeout:60];
 (
-  nwr["name"~"${re}",i]["amenity"~"^(restaurant|fast_food|cafe|food_court|ice_cream)$"]${a};
-  nwr["name"~"${re}",i]["shop"~"^(butcher|supermarket|convenience|greengrocer|deli|grocery|food|spices|bakery|seafood|pastry|confectionery)$"]${a};
+  nwr["amenity"~"^(restaurant|fast_food|cafe|food_court|ice_cream)$"]["name"~"${re}",i]${a};
+  nwr["shop"~"^(butcher|supermarket|convenience|greengrocer|deli|grocery|food|spices|bakery|seafood|pastry|confectionery)$"]["name"~"${re}",i]${a};
 );
 out center tags 25;`;
 }
@@ -136,45 +136,65 @@ export function fetchOverpass(lat: number, lon: number, radiusM: number): Promis
 
 /** Look up food places by name inside a circle, for places the halal search did not pick up. */
 export function fetchOverpassByName(name: string, lat: number, lon: number, radiusM: number): Promise<Candidate[]> {
-  return runQuery(buildNameQuery(name, lat, lon, radiusM), 70_000);
+  return runQueryFast(buildNameQuery(name, lat, lon, radiusM), 70_000);
 }
 
+async function askEndpoint(endpoint: string, body: string, timeoutMs: number): Promise<Candidate[]> {
+  const res = await fetch(endpoint, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/x-www-form-urlencoded",
+      "User-Agent": USER_AGENT,
+      Accept: "application/json",
+    },
+    body,
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!res.ok) throw new Error(`Overpass ${new URL(endpoint).host} returned HTTP ${res.status}`);
+  const json = (await res.json()) as { elements?: OverpassElement[]; remark?: string };
+  if (!json.elements) throw new Error("Overpass returned no elements array");
+  if (json.remark && /error|timed out/i.test(json.remark) && json.elements.length === 0) {
+    throw new Error(`Overpass: ${json.remark}`);
+  }
+  const seen = new Set<string>();
+  const out: Candidate[] = [];
+  for (const el of json.elements) {
+    const c = toCandidate(el);
+    if (c && !seen.has(c.id)) {
+      seen.add(c.id);
+      out.push(c);
+    }
+  }
+  return out;
+}
+
+const failure = (e: unknown) => new Error(`All Overpass servers failed: ${e instanceof Error ? e.message : e}`);
+
+/** Try each server in turn. Used for the large area query, so only one server works on it at a time. */
 async function runQuery(query: string, timeoutMs: number): Promise<Candidate[]> {
   const body = "data=" + encodeURIComponent(query);
   let lastErr: unknown;
   for (const endpoint of ENDPOINTS) {
     try {
-      const res = await fetch(endpoint, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/x-www-form-urlencoded",
-          "User-Agent": USER_AGENT,
-          Accept: "application/json",
-        },
-        body,
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-      if (!res.ok) throw new Error(`Overpass ${new URL(endpoint).host} returned HTTP ${res.status}`);
-      const json = (await res.json()) as { elements?: OverpassElement[]; remark?: string };
-      if (!json.elements) throw new Error("Overpass returned no elements array");
-      if (json.remark && /error|timed out/i.test(json.remark) && json.elements.length === 0) {
-        throw new Error(`Overpass: ${json.remark}`);
-      }
-      const seen = new Set<string>();
-      const out: Candidate[] = [];
-      for (const el of json.elements) {
-        const c = toCandidate(el);
-        if (c && !seen.has(c.id)) {
-          seen.add(c.id);
-          out.push(c);
-        }
-      }
-      return out;
+      return await askEndpoint(endpoint, body, timeoutMs);
     } catch (e) {
       lastErr = e;
     }
   }
-  throw new Error(`All Overpass servers failed: ${lastErr instanceof Error ? lastErr.message : lastErr}`);
+  throw failure(lastErr);
+}
+
+/**
+ * Ask two servers at once and take the first answer. Only for the tiny name
+ * lookup, where someone is waiting and a slow server costs more than the query.
+ */
+async function runQueryFast(query: string, timeoutMs: number): Promise<Candidate[]> {
+  const body = "data=" + encodeURIComponent(query);
+  try {
+    return await Promise.any([ENDPOINTS[0], ENDPOINTS[3]].map((e) => askEndpoint(e, body, timeoutMs)));
+  } catch (e) {
+    throw failure(e instanceof AggregateError ? e.errors[0] : e);
+  }
 }
 
 export function osmUrlFromId(id: string): string | null {
