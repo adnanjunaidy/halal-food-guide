@@ -1,0 +1,339 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { Category, Label, PlaceDTO, SearchResponse } from "@/lib/types";
+import MapView, { type Circle } from "./MapView";
+import PlaceCard from "./PlaceCard";
+import Products from "./Products";
+import { COLOURS, isChecking, LABEL_TEXT } from "./labels";
+
+const DEFAULT_LOCATION = "Greater Toronto Area";
+const DEFAULT_CIRCLE: Circle = { lat: 43.7, lon: -79.4, radiusM: 10000 };
+const RADII_KM = [1, 2, 5, 10, 15, 25];
+const LABELS: Label[] = ["fully_halal", "halal_options", "unclear"];
+const LABEL_RANK: Record<Label, number> = { fully_halal: 0, halal_options: 1, unclear: 2 };
+
+type Sort = "distance" | "best";
+
+function circleQuery(c: Circle): string {
+  return `lat=${c.lat}&lon=${c.lon}&radius=${c.radiusM}`;
+}
+
+export default function App() {
+  const [tab, setTab] = useState<"places" | "products">("places");
+  const [location, setLocation] = useState(DEFAULT_LOCATION);
+  const [radiusKm, setRadiusKm] = useState(DEFAULT_CIRCLE.radiusM / 1000);
+  const [circle, setCircle] = useState<Circle>(DEFAULT_CIRCLE);
+  const [data, setData] = useState<SearchResponse | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  const [labels, setLabels] = useState<Set<Label>>(new Set(LABELS));
+  const [categories, setCategories] = useState<Set<Category>>(new Set(["restaurant", "store"]));
+  const [minConf, setMinConf] = useState(0);
+  const [sort, setSort] = useState<Sort>("distance");
+
+  const centreRef = useRef<(() => { lat: number; lon: number }) | null>(null);
+  const requestId = useRef(0);
+
+  const search = useCallback(async (c: Circle, force = false) => {
+    const id = ++requestId.current;
+    // Moving to a different area: don't leave the old area's results on screen.
+    setCircle((prev) => {
+      if (prev.lat !== c.lat || prev.lon !== c.lon) setData(null);
+      return c;
+    });
+    setLoading(true);
+    setError(null);
+    setSelectedId(null);
+    try {
+      const res = await fetch(`/api/search?${circleQuery(c)}${force ? "&force=1" : ""}`);
+      const json = await res.json();
+      if (id !== requestId.current) return;
+      if (!res.ok) throw new Error(json.error ?? "Search failed");
+      setData(json);
+    } catch (e) {
+      if (id !== requestId.current) return;
+      setError(e instanceof Error ? e.message : "Search failed");
+    } finally {
+      if (id === requestId.current) setLoading(false);
+    }
+  }, []);
+
+  // First load: the default area.
+  useEffect(() => {
+    search(DEFAULT_CIRCLE);
+  }, [search]);
+
+  // While places are still being checked, poll so results appear as they come in.
+  const checking = data?.queue.checking ?? 0;
+  const retrying = data?.queue.retrying ?? 0;
+  useEffect(() => {
+    if (loading || (checking === 0 && retrying === 0)) return;
+    const id = requestId.current;
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/places?${circleQuery(circle)}`);
+        const json = await res.json();
+        if (res.ok && id === requestId.current) setData((prev) => ({ ...prev, ...json }));
+      } catch {
+        /* the next tick will try again */
+      }
+    }, checking > 0 ? 3000 : 60000);
+    return () => clearTimeout(timer);
+  }, [data, loading, checking, retrying, circle]);
+
+  async function searchLocation(e: React.FormEvent) {
+    e.preventDefault();
+    const q = location.trim();
+    if (!q) return;
+    if (q.toLowerCase() === DEFAULT_LOCATION.toLowerCase()) {
+      search({ ...DEFAULT_CIRCLE, radiusM: radiusKm * 1000 });
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/geocode?q=${encodeURIComponent(q)}`);
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error ?? "Could not look up that location");
+      const hit = json.results?.[0];
+      if (!hit) throw new Error(`Couldn't find "${q}". Try a city, neighbourhood or postal code.`);
+      await search({ lat: hit.lat, lon: hit.lon, radiusM: radiusKm * 1000 });
+    } catch (err) {
+      setLoading(false);
+      setError(err instanceof Error ? err.message : "Could not look up that location");
+    }
+  }
+
+  function searchMapArea() {
+    const c = centreRef.current?.();
+    if (c) search({ lat: c.lat, lon: c.lon, radiusM: radiusKm * 1000 });
+  }
+
+  function changeRadius(km: number) {
+    setRadiusKm(km);
+    search({ ...circle, radiusM: km * 1000 });
+  }
+
+  const visible = useMemo(() => {
+    const list = (data?.places ?? []).filter(
+      (p) =>
+        labels.has(p.label) &&
+        categories.has(p.category) &&
+        // Places still being checked have no confidence yet; keep them visible unless a minimum is set.
+        (minConf === 0 || (!isChecking(p) && p.confidence * 100 >= minConf)),
+    );
+    if (sort === "best") {
+      list.sort(
+        (a, b) => LABEL_RANK[a.label] - LABEL_RANK[b.label] || b.confidence - a.confidence || a.distanceM - b.distanceM,
+      );
+    } else {
+      list.sort((a, b) => a.distanceM - b.distanceM);
+    }
+    return list;
+  }, [data, labels, categories, minConf, sort]);
+
+  const counts = useMemo(() => {
+    const c = { fully_halal: 0, halal_options: 0, unclear: 0, restaurant: 0, store: 0 };
+    for (const p of data?.places ?? []) {
+      c[p.label]++;
+      c[p.category]++;
+    }
+    return c;
+  }, [data]);
+
+  function toggle<T>(set: Set<T>, value: T, apply: (s: Set<T>) => void) {
+    const next = new Set(set);
+    if (next.has(value)) next.delete(value);
+    else next.add(value);
+    apply(next);
+  }
+
+  const total = data?.places.length ?? 0;
+  const queue = data?.queue;
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <h1>Halal Food Guide</h1>
+        <nav className="tabs" aria-label="Sections">
+          <button className={tab === "places" ? "tab tab-on" : "tab"} onClick={() => setTab("places")}>
+            Places
+          </button>
+          <button className={tab === "products" ? "tab tab-on" : "tab"} onClick={() => setTab("products")}>
+            Products
+          </button>
+        </nav>
+      </header>
+
+      {tab === "products" ? (
+        <Products />
+      ) : (
+        <>
+          <form className="searchbar" onSubmit={searchLocation}>
+            <input
+              type="search"
+              value={location}
+              onChange={(e) => setLocation(e.target.value)}
+              placeholder="City, neighbourhood or postal code"
+              aria-label="Location"
+            />
+            <select value={radiusKm} onChange={(e) => changeRadius(Number(e.target.value))} aria-label="Radius">
+              {RADII_KM.map((km) => (
+                <option key={km} value={km}>
+                  {km} km
+                </option>
+              ))}
+            </select>
+            <button className="primary" disabled={loading}>
+              Search
+            </button>
+          </form>
+
+          <main className="layout">
+            <section className="map-wrap">
+              <MapView
+                places={visible}
+                circle={circle}
+                selectedId={selectedId}
+                onSelect={setSelectedId}
+                centreRef={centreRef}
+              />
+              <button className="map-button" onClick={searchMapArea} disabled={loading}>
+                Search this area
+              </button>
+              <ul className="legend" aria-label="Pin colours">
+                <li><span className="pin" style={{ background: COLOURS.fully_halal }} /> Fully halal</li>
+                <li><span className="pin" style={{ background: COLOURS.halal_options }} /> Halal options</li>
+                <li><span className="pin" style={{ background: COLOURS.unclear }} /> Unclear</li>
+                <li><span className="pin pin-store" style={{ background: COLOURS.store }} /> Store</li>
+              </ul>
+            </section>
+
+            <aside className="sidebar">
+              <div className="filters">
+                <div className="chips" role="group" aria-label="Label">
+                  {LABELS.map((l) => (
+                    <button
+                      key={l}
+                      className={`chip chip-${l} ${labels.has(l) ? "chip-on" : ""}`}
+                      aria-pressed={labels.has(l)}
+                      onClick={() => toggle(labels, l, setLabels)}
+                    >
+                      {LABEL_TEXT[l]} <span className="count">{counts[l]}</span>
+                    </button>
+                  ))}
+                </div>
+                <div className="chips" role="group" aria-label="Category">
+                  <button
+                    className={`chip ${categories.has("restaurant") ? "chip-on" : ""}`}
+                    aria-pressed={categories.has("restaurant")}
+                    onClick={() => toggle(categories, "restaurant", setCategories)}
+                  >
+                    Restaurants <span className="count">{counts.restaurant}</span>
+                  </button>
+                  <button
+                    className={`chip chip-store ${categories.has("store") ? "chip-on" : ""}`}
+                    aria-pressed={categories.has("store")}
+                    onClick={() => toggle(categories, "store", setCategories)}
+                  >
+                    Butchers &amp; grocers <span className="count">{counts.store}</span>
+                  </button>
+                </div>
+                <div className="filter-row">
+                  <label className="slider">
+                    <span>Minimum confidence: {minConf}%</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={10}
+                      value={minConf}
+                      onChange={(e) => setMinConf(Number(e.target.value))}
+                    />
+                  </label>
+                  <select value={sort} onChange={(e) => setSort(e.target.value as Sort)} aria-label="Sort">
+                    <option value="distance">Nearest first</option>
+                    <option value="best">Best evidence first</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="status" aria-live="polite">
+                {loading ? (
+                  <p>
+                    <span className="spinner" aria-hidden /> Fetching places from OpenStreetMap. A new area can take up
+                    to a minute.
+                  </p>
+                ) : error ? (
+                  <p className="error">
+                    {error}{" "}
+                    <button className="link" onClick={() => search(circle)}>
+                      Try again
+                    </button>
+                  </p>
+                ) : (
+                  <p>
+                    Showing {visible.length} of {total} places.{" "}
+                    {checking > 0 && (
+                      <>
+                        <span className="spinner" aria-hidden /> Checking {checking} more…{" "}
+                      </>
+                    )}
+                    {data?.cached && (
+                      <button className="link" onClick={() => search(circle, true)}>
+                        Refresh from OpenStreetMap
+                      </button>
+                    )}
+                  </p>
+                )}
+                {!loading && queue?.pausedUntil && (
+                  <p className="warn">
+                    Claude checks are paused until{" "}
+                    {new Date(queue.pausedUntil).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
+                    {queue.lastError ? ` (${queue.lastError})` : ""}. {retrying} place{retrying === 1 ? "" : "s"} will be
+                    retried automatically.
+                  </p>
+                )}
+                {!loading && !queue?.pausedUntil && retrying > 0 && (
+                  <p className="warn">
+                    {retrying} place{retrying === 1 ? "" : "s"} couldn&apos;t be checked and will be retried
+                    automatically.
+                  </p>
+                )}
+                {!loading && (queue?.deferred ?? 0) > 0 && checking === 0 && (
+                  <p className="warn">
+                    {queue!.deferred} more places are waiting.{" "}
+                    <button className="link" onClick={() => search(circle)}>
+                      Check the next batch
+                    </button>
+                  </p>
+                )}
+                {data?.warnings?.map((w) => (
+                  <p key={w} className="warn">
+                    {w}
+                  </p>
+                ))}
+              </div>
+
+              <div className="cards">
+                {visible.map((p) => (
+                  <PlaceCard key={p.id} place={p} selected={p.id === selectedId} onSelect={setSelectedId} />
+                ))}
+                {!loading && !error && data && visible.length === 0 && (
+                  <p className="empty">
+                    {total === 0
+                      ? "No halal candidates found in this area. Try a larger radius."
+                      : "No places match these filters."}
+                  </p>
+                )}
+              </div>
+            </aside>
+          </main>
+        </>
+      )}
+    </div>
+  );
+}
