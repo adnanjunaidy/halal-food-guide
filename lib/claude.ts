@@ -98,14 +98,23 @@ function resolveClaudeBin(): { file: string; viaShell: boolean } {
   );
 }
 
-function runCli(prompt: string): Promise<string> {
+export interface CliOptions {
+  systemPrompt: string;
+  /** Built-in tools the call may use. Empty means none. */
+  tools: string[];
+  timeoutMs: number;
+}
+
+export function runCli(prompt: string, opts: CliOptions): Promise<string> {
   const bin = resolveClaudeBin();
   const args = [
     "-p",
     "--output-format", "json",
     "--model", process.env.CLAUDE_MODEL?.trim() || "sonnet",
-    "--system-prompt", SYSTEM_PROMPT,
-    "--tools", "",
+    "--system-prompt", opts.systemPrompt,
+    "--tools", opts.tools.join(","),
+    // In non-interactive mode a tool also has to be pre-approved to run.
+    ...(opts.tools.length ? ["--allowedTools", opts.tools.join(",")] : []),
     "--strict-mcp-config",
     "--disable-slash-commands",
     "--no-session-persistence",
@@ -136,7 +145,7 @@ function runCli(prompt: string): Promise<string> {
     const timer = setTimeout(() => {
       child.kill();
       reject(new ClaudeCliError("Claude CLI timed out", false));
-    }, CLI_TIMEOUT_MS);
+    }, opts.timeoutMs);
 
     child.stdout.setEncoding("utf8").on("data", (d) => (stdout += d));
     child.stderr.setEncoding("utf8").on("data", (d) => (stderr += d));
@@ -163,7 +172,7 @@ function isLimitMessage(s: string): boolean {
 }
 
 /** Pull the model's text out of the `--output-format json` envelope. */
-function unwrap(stdout: string): string {
+export function unwrap(stdout: string): string {
   let envelope: { is_error?: boolean; result?: unknown; subtype?: string };
   try {
     envelope = JSON.parse(stdout.trim());
@@ -178,7 +187,7 @@ function unwrap(stdout: string): string {
   return text;
 }
 
-function parseArray(text: string): unknown[] {
+export function parseArray(text: string): unknown[] {
   const start = text.indexOf("[");
   const end = text.lastIndexOf("]");
   if (start === -1 || end <= start) throw new ClaudeCliError("Claude reply contained no JSON array", isLimitMessage(text));
@@ -191,14 +200,18 @@ function parseArray(text: string): unknown[] {
   }
 }
 
-const LABELS: Label[] = ["fully_halal", "halal_options", "unclear"];
+export const LABELS: Label[] = ["fully_halal", "halal_options", "unclear"];
 
 /**
  * Classify one batch with a single `claude -p` call.
  * Returns results keyed by the caller's place id; places the model skipped are absent.
  */
 export async function classifyBatch(items: ClassifyInput[]): Promise<Map<string, ClassifyResult>> {
-  const stdout = await runCli(buildPrompt(items));
+  const stdout = await runCli(buildPrompt(items), {
+    systemPrompt: SYSTEM_PROMPT,
+    tools: [],
+    timeoutMs: CLI_TIMEOUT_MS,
+  });
   const arr = parseArray(unwrap(stdout));
   const out = new Map<string, ClassifyResult>();
 

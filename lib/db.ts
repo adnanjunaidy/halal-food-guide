@@ -27,14 +27,15 @@ CREATE TABLE IF NOT EXISTS places (
   evidence TEXT,
   source_url TEXT,
   certifier TEXT,
-  classified_by TEXT,                -- osm_tag | claude | no_evidence | failed
-  status TEXT NOT NULL DEFAULT 'deferred', -- deferred | pending | ready | retry | done
+  classified_by TEXT,                -- osm_tag | claude | community | web_search | no_evidence | failed
+  status TEXT NOT NULL DEFAULT 'deferred', -- deferred | pending | ready | retry | research | done
   priority REAL NOT NULL DEFAULT 0,  -- distance from the search centre; lower is sooner
   attempts INTEGER NOT NULL DEFAULT 0,
   next_retry_at INTEGER,
   last_error TEXT,
   fetched_at INTEGER NOT NULL,       -- when source data was pulled (30-day TTL)
-  checked_at INTEGER                 -- when it was last classified
+  checked_at INTEGER,                -- when it was last classified
+  community_checked_at INTEGER       -- when Reddit/forums/reviews were last searched for it
 );
 CREATE INDEX IF NOT EXISTS idx_places_geo ON places(lat, lon);
 CREATE INDEX IF NOT EXISTS idx_places_status ON places(status, priority);
@@ -71,6 +72,11 @@ export function db(): DatabaseSync {
     const d = new DatabaseSync(path.join(dir, "halal.db"));
     d.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
     d.exec(SCHEMA);
+    // Databases created before the community check existed lack this column.
+    const cols = d.prepare("PRAGMA table_info(places)").all() as { name: string }[];
+    if (!cols.some((c) => c.name === "community_checked_at")) {
+      d.exec("ALTER TABLE places ADD COLUMN community_checked_at INTEGER");
+    }
     g.__halalDb = d;
   }
   return g.__halalDb;
