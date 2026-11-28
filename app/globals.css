@@ -431,6 +431,8 @@ select {
 .badge-unclear { --c: var(--unclear); }
 .badge-store { --c: var(--store); }
 .badge-cert { --c: var(--accent); }
+.badge-community { --c: #0369a1; }
+.badge-queued { --c: var(--unclear); font-weight: 500; }
 .badge-checking { --c: var(--unclear); font-weight: 500; }
 
 .confidence {

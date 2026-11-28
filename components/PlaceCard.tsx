@@ -13,6 +13,8 @@ interface Props {
 const CHECKED_BY: Record<string, string> = {
   osm_tag: "OpenStreetMap tag",
   claude: "Claude, from the source below",
+  community: "Claude, from community sources",
+  web_search: "Claude, from a web search",
   no_evidence: "automatic check",
   failed: "automatic check",
 };
@@ -58,6 +60,12 @@ export default function PlaceCard({ place: p, selected, onSelect }: Props) {
             )}
           </>
         )}
+        {!checking && p.classifiedBy === "community" && (
+          <span className="badge badge-community" title="Based on Reddit, forums, directories or reviews, not the business itself">
+            Community-reported
+          </span>
+        )}
+        {p.status === "research" && <span className="badge badge-queued">Community check queued</span>}
         {p.category === "store" && <span className="badge badge-store">Store</span>}
         {p.certifier && <span className="badge badge-cert">Certifier: {p.certifier}</span>}
       </div>

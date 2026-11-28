@@ -69,8 +69,10 @@ export default function App() {
   // While places are still being checked, poll so results appear as they come in.
   const checking = data?.queue.checking ?? 0;
   const retrying = data?.queue.retrying ?? 0;
+  const research = data?.queue.research ?? 0;
+  const researching = research > 0 && Boolean(data?.queue.researchActive) && !data?.queue.pausedUntil;
   useEffect(() => {
-    if (loading || (checking === 0 && retrying === 0)) return;
+    if (loading || (checking === 0 && retrying === 0 && !researching)) return;
     const id = requestId.current;
     const timer = setTimeout(async () => {
       try {
@@ -80,9 +82,9 @@ export default function App() {
       } catch {
         /* the next tick will try again */
       }
-    }, checking > 0 ? 3000 : 60000);
+    }, checking > 0 ? 3000 : researching ? 8000 : 60000);
     return () => clearTimeout(timer);
-  }, [data, loading, checking, retrying, circle]);
+  }, [data, loading, checking, retrying, researching, circle]);
 
   async function searchLocation(e: React.FormEvent) {
     e.preventDefault();
@@ -308,6 +310,21 @@ export default function App() {
                     {queue!.deferred} more places are waiting.{" "}
                     <button className="link" onClick={() => search(circle)}>
                       Check the next batch
+                    </button>
+                  </p>
+                )}
+                {!loading && checking === 0 && researching && (
+                  <p>
+                    <span className="spinner" aria-hidden /> Searching Reddit, directories and reviews for unclear
+                    places ({research} left in this area)…
+                  </p>
+                )}
+                {!loading && checking === 0 && research > 0 && !researching && !queue?.pausedUntil && (
+                  <p className="warn">
+                    {research} unclear place{research === 1 ? " hasn't" : "s haven't"} been looked up in community
+                    sources yet.{" "}
+                    <button className="link" onClick={() => search(circle)}>
+                      Look up the next batch
                     </button>
                   </p>
                 )}
