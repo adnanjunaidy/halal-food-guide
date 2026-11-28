@@ -1,8 +1,9 @@
 # Halal Food Guide
 
-A personal, local web app that finds halal restaurants, butchers, grocers and products in an area. Nothing is
-entered by hand: places are pulled from OpenStreetMap (and optionally Google Places), their websites are read, and
-each place is labelled **fully halal**, **halal options** or **unclear**.
+A personal, local web app that finds halal restaurants, butchers, grocers and products around you, anywhere
+OpenStreetMap has data (it has been tried in Canada, the US, the UK and Germany). Places are pulled from
+OpenStreetMap (and optionally Google Places), their websites are read, and each place is labelled **fully halal**,
+**halal options** or **unclear**. When a place stays unclear, you can call it from its card and record what they said.
 
 Built for Windows, runs on your own machine, and needs no API key.
 
@@ -41,8 +42,9 @@ Copy `.env.example` to `.env.local` and restart. Everything is optional.
 
 ## How it works
 
-1. **Search.** Type a location (geocoded with Nominatim) or pan the map and press *Search this area*, then pick a
-   radius.
+1. **Search.** Press *Use my location*, type a city, neighbourhood or postcode in any country (geocoded with
+   Nominatim), or pan the map and press *Search this area*, then pick a radius. The last area is remembered for the
+   next visit. The first visit opens on the Greater Toronto Area unless the browser already has location permission.
 2. **Candidates.** The backend asks the Overpass API for everything in the circle that is tagged `diet:halal`,
    restaurants whose cuisine or name suggests halal food, all butchers, and halal-named grocers. With a Google key it
    also runs a Places text search and merges the results by name and position.
@@ -53,12 +55,14 @@ Copy `.env.example` to `.env.local` and restart. Everything is optional.
    - *Step 1, no AI:* `diet:halal=only` becomes fully halal, `diet:halal=yes` becomes halal options.
    - *Step 2, untagged places:* the backend fetches the homepage plus menu, about and FAQ pages and keeps only the
      text around halal mentions. If nothing mentions halal, the place is marked unclear without an AI call.
-     Otherwise places are sent to `claude -p --output-format json` in batches of 15, using your existing Claude Code
+     Halal is also matched in its other spellings (helal, hallal, حلال, халяль) and the page is read in its own
+     language. Otherwise places are sent to `claude -p --output-format json` in batches of 15, using your existing Claude Code
      login. No Anthropic API key is used; `ANTHROPIC_API_KEY` is removed from the subprocess environment.
    - *Step 3, community check:* many halal restaurants never say so on their own site. Places that are still
      unclear are handed to `claude -p` with only the web search and web fetch tools enabled, five at a time. It
-     looks for Reddit threads (r/askTO, r/toronto, r/halal and local subreddits), halal directories such as Zabihah,
-     certifier listings, forums, food blogs and reviews about that specific business. Results from these sources
+     looks for Reddit threads (r/halal and the subreddits of that city or country), halal directories such as
+     Zabihah, that country's certifiers, forums, food blogs and reviews about that specific business, searching in
+     the local language where that helps. Results from these sources
      carry a **Community-reported** badge and are capped at 75% confidence (50% for a single comment or listing),
      so the *Minimum confidence* slider can hide them. A source about a different branch does not count unless it
      says the whole chain is halal. Each search runs at most `COMMUNITY_MAX_PER_SEARCH` lookups; the status line
@@ -72,10 +76,26 @@ The classifier returns, per place: `label`, `confidence` (0 to 1), `evidence` (o
 treated as evidence. Community reports are second-hand: they can be out of date or wrong, which is why they are
 labelled and capped rather than treated like a statement from the business.
 
+### Call and report
+
+Every card has a **Call** button (or *Find phone number* when OpenStreetMap has none) and **Report what they
+said**, with a few questions worth asking. Your answer is stored in the local database:
+
+- *Everything is halal*, *Only some items are halal* or *Not halal* replaces the automatic label at 90% confidence
+  and shows a **You called** badge. It is kept through the 30-day refresh until you change or remove it.
+- *No answer, or they weren't sure* is noted on the card and leaves the automatic label alone.
+- Places you were told are not halal get a red pin and are hidden unless you switch on the *Not halal* filter.
+- *Remove my report* sends the place back through the automatic checks.
+
+If a place is not in the list at all, type its name in **Find a place by name** and choose *Look it up in this
+area*. Any food place with that name inside the circle is added from OpenStreetMap and checked first, so you can
+call and report on it. A place that is not on OpenStreetMap cannot be added.
+
 ### Products
 
 The Products tab searches [Open Food Facts](https://world.openfoodfacts.org) for items carrying a halal label and
-shows the certifier when the product lists one. The data is crowd-sourced; check the packaging.
+shows the certifier when the product lists one. Tick *Sold in <country>* to keep only products sold in the country
+of the area you last searched. The data is crowd-sourced; check the packaging.
 
 ## Data schema
 
@@ -88,14 +108,16 @@ places(
   osm_halal_tag TEXT,         -- raw diet:halal value
   google_place_id TEXT, google_maps_url TEXT, google_reviews_json TEXT,
   evidence_json TEXT,         -- [{url, text}] snippets sent to the classifier
-  label TEXT,                 -- 'fully_halal' | 'halal_options' | 'unclear'
+  label TEXT,                 -- 'fully_halal' | 'halal_options' | 'unclear' | 'not_halal' (phone report only)
   confidence REAL, evidence TEXT, source_url TEXT, certifier TEXT,
-  classified_by TEXT,         -- 'osm_tag' | 'claude' | 'community' | 'web_search' | 'no_evidence' | 'failed'
+  classified_by TEXT,         -- 'osm_tag' | 'claude' | 'community' | 'web_search' | 'no_evidence' | 'failed' | 'user_report'
   status TEXT,                -- 'deferred' | 'pending' | 'ready' | 'retry' | 'research' | 'done'
   priority REAL, attempts INTEGER, next_retry_at INTEGER, last_error TEXT,
   fetched_at INTEGER,         -- source data pulled (30-day TTL)
   checked_at INTEGER,         -- last classified
-  community_checked_at INTEGER -- last looked up in Reddit / community sources
+  community_checked_at INTEGER, -- last looked up in Reddit / community sources
+  report_outcome TEXT,        -- your phone report: 'fully_halal' | 'halal_options' | 'not_halal' | 'no_answer'
+  report_note TEXT, reported_at INTEGER
 )
 searches(id, lat, lon, radius_m, fetched_at, place_count, google_used)
 geocode_cache(query PRIMARY KEY, results_json, fetched_at)
@@ -109,13 +131,16 @@ Delete `data/halal.db` to start from an empty cache.
 ```
 app/api/search     pull candidates for a circle and queue classification
 app/api/places     cached state for a circle (polled by the page)
-app/api/geocode    location lookup (Nominatim)
+app/api/geocode    location lookup and area naming (Nominatim)
+app/api/lookup     find a place by name and add it
+app/api/report     save or remove a phone report
 app/api/products   Open Food Facts search
 lib/overpass.ts    OpenStreetMap candidates
 lib/google.ts      optional Google Places source
 lib/website.ts     website fetching and halal-snippet extraction
 lib/claude.ts      Claude Code CLI subprocess (Windows-safe) and reply validation
 lib/research.ts    community check: Reddit, directories and reviews via Claude Code web search
+lib/report.ts      phone reports
 lib/worker.ts      background queue, batching, retries
 lib/search.ts      caching, upserts, tag-based labels
 components/        map, list, filters, product search
@@ -123,6 +148,10 @@ components/        map, list, filters, product search
 
 ## Limits worth knowing
 
+- Coverage follows OpenStreetMap, which is thorough in much of Europe and in big North American cities and thinner
+  elsewhere. Candidates are picked by halal tags, cuisine and name, so a halal place with a neutral name and no tags
+  is only found through *Find a place by name*.
+- Distances and radii are in kilometres everywhere.
 - OpenStreetMap lists a website for only a minority of restaurants. Places without one depend on the community
   check, or on a Google key supplying a website or reviews.
 - The community check reads Reddit and other sites through Claude Code's web search, not through Reddit's API, so
