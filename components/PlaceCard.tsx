@@ -146,7 +146,8 @@ export default function PlaceCard({ place: p, selected, onSelect, area, onChange
         {p.certifier && <span className="badge badge-cert">Certifier: {p.certifier}</span>}
       </div>
 
-      {!checking && p.evidence && <p className="evidence">{p.evidence}</p>}
+      {/* A phone report is shown in full just below, so its summary sentence would only repeat it. */}
+      {!checking && p.evidence && p.classifiedBy !== "user_report" && <p className="evidence">{p.evidence}</p>}
 
       {p.report && (
         <p className="report-line">
