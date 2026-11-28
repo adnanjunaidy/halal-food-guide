@@ -38,7 +38,7 @@ export function saveReport(id: string, input: ReportInput): boolean {
 
   const r = db()
     .prepare(
-      `UPDATE places SET label=?, confidence=?, evidence=?, certifier=COALESCE(?, certifier),
+      `UPDATE places SET label=?, confidence=?, evidence=?, certifier=?,
          classified_by='user_report', status='done', attempts=0, next_retry_at=NULL, last_error=NULL,
          checked_at=?, report_outcome=?, report_note=?, reported_at=?
        WHERE id=?`,
