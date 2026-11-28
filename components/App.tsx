@@ -8,6 +8,8 @@ import Products from "./Products";
 import { COLOURS, isChecking, LABEL_TEXT } from "./labels";
 
 const DEFAULT_LOCATION = "Greater Toronto Area";
+const DEFAULT_COUNTRY = "Canada";
+const STORAGE_KEY = "hfg:last-area";
 const DEFAULT_CIRCLE: Circle = { lat: 43.7, lon: -79.4, radiusM: 10000 };
 const RADII_KM = [1, 2, 5, 10, 15, 25];
 const LABELS: Label[] = ["fully_halal", "halal_options", "unclear"];
@@ -24,6 +26,8 @@ export default function App() {
   const [location, setLocation] = useState(DEFAULT_LOCATION);
   const [radiusKm, setRadiusKm] = useState(DEFAULT_CIRCLE.radiusM / 1000);
   const [circle, setCircle] = useState<Circle>(DEFAULT_CIRCLE);
+  const [country, setCountry] = useState<string | null>(DEFAULT_COUNTRY);
+  const [locating, setLocating] = useState(false);
   const [data, setData] = useState<SearchResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -61,10 +65,73 @@ export default function App() {
     }
   }, []);
 
-  // First load: the default area.
+  /** Fill in the location box and country for a point picked on the map or by the browser. */
+  const nameArea = useCallback(async (c: Circle) => {
+    try {
+      const res = await fetch(`/api/geocode?lat=${c.lat}&lon=${c.lon}`);
+      const json = await res.json();
+      if (!res.ok || !json.result) return;
+      setLocation(json.result.name);
+      setCountry(json.result.country ?? null);
+    } catch {
+      /* the search itself still works without a name */
+    }
+  }, []);
+
+  const locateMe = useCallback(
+    (radiusM: number, onFail?: () => void) => {
+      if (!navigator.geolocation) {
+        setError("This browser can't share your location. Type a city or postcode instead.");
+        onFail?.();
+        return;
+      }
+      setLocating(true);
+      setError(null);
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          setLocating(false);
+          const c = { lat: pos.coords.latitude, lon: pos.coords.longitude, radiusM };
+          setLocation("My location");
+          search(c);
+          nameArea(c);
+        },
+        () => {
+          setLocating(false);
+          if (onFail) onFail();
+          else setError("Couldn't get your location. Allow location access for this page, or type a city or postcode.");
+        },
+        { timeout: 10000, maximumAge: 5 * 60 * 1000 },
+      );
+    },
+    [search, nameArea],
+  );
+
+  // First load: the last area searched, else wherever the browser says we are, else the default area.
   useEffect(() => {
-    search(DEFAULT_CIRCLE);
-  }, [search]);
+    try {
+      const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null");
+      if (saved && Number.isFinite(saved.lat) && Number.isFinite(saved.lon) && Number.isFinite(saved.radiusM)) {
+        setLocation(typeof saved.location === "string" ? saved.location : "");
+        setCountry(typeof saved.country === "string" ? saved.country : null);
+        setRadiusKm(saved.radiusM / 1000);
+        search({ lat: saved.lat, lon: saved.lon, radiusM: saved.radiusM });
+        return;
+      }
+    } catch {
+      /* no usable saved area */
+    }
+    locateMe(DEFAULT_CIRCLE.radiusM, () => search(DEFAULT_CIRCLE));
+  }, [search, locateMe]);
+
+  // Remember the area for next time.
+  useEffect(() => {
+    if (!data) return;
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...circle, location, country }));
+    } catch {
+      /* private window or storage disabled */
+    }
+  }, [data, circle, location, country]);
 
   // While places are still being checked, poll so results appear as they come in.
   const checking = data?.queue.checking ?? 0;
@@ -91,6 +158,7 @@ export default function App() {
     const q = location.trim();
     if (!q) return;
     if (q.toLowerCase() === DEFAULT_LOCATION.toLowerCase()) {
+      setCountry(DEFAULT_COUNTRY);
       search({ ...DEFAULT_CIRCLE, radiusM: radiusKm * 1000 });
       return;
     }
@@ -101,7 +169,8 @@ export default function App() {
       const json = await res.json();
       if (!res.ok) throw new Error(json.error ?? "Could not look up that location");
       const hit = json.results?.[0];
-      if (!hit) throw new Error(`Couldn't find "${q}". Try a city, neighbourhood or postal code.`);
+      if (!hit) throw new Error(`Couldn't find "${q}". Try a city, neighbourhood or postcode, with the country if it is a common name.`);
+      setCountry(hit.country ?? null);
       await search({ lat: hit.lat, lon: hit.lon, radiusM: radiusKm * 1000 });
     } catch (err) {
       setLoading(false);
@@ -111,7 +180,10 @@ export default function App() {
 
   function searchMapArea() {
     const c = centreRef.current?.();
-    if (c) search({ lat: c.lat, lon: c.lon, radiusM: radiusKm * 1000 });
+    if (!c) return;
+    const next = { lat: c.lat, lon: c.lon, radiusM: radiusKm * 1000 };
+    search(next);
+    nameArea(next);
   }
 
   function changeRadius(km: number) {
@@ -171,7 +243,7 @@ export default function App() {
       </header>
 
       {tab === "products" ? (
-        <Products />
+        <Products country={country} />
       ) : (
         <>
           <form className="searchbar" onSubmit={searchLocation}>
@@ -179,7 +251,7 @@ export default function App() {
               type="search"
               value={location}
               onChange={(e) => setLocation(e.target.value)}
-              placeholder="City, neighbourhood or postal code"
+              placeholder="City, neighbourhood or postcode, anywhere"
               aria-label="Location"
             />
             <select value={radiusKm} onChange={(e) => changeRadius(Number(e.target.value))} aria-label="Radius">
@@ -191,6 +263,14 @@ export default function App() {
             </select>
             <button className="primary" disabled={loading}>
               Search
+            </button>
+            <button
+              type="button"
+              className="secondary"
+              disabled={loading || locating}
+              onClick={() => locateMe(radiusKm * 1000)}
+            >
+              {locating ? "Locating…" : "Use my location"}
             </button>
           </form>
 
@@ -264,7 +344,11 @@ export default function App() {
               </div>
 
               <div className="status" aria-live="polite">
-                {loading ? (
+                {locating && !loading ? (
+                  <p>
+                    <span className="spinner" aria-hidden /> Finding your location…
+                  </p>
+                ) : loading ? (
                   <p>
                     <span className="spinner" aria-hidden /> Fetching places from OpenStreetMap. A new area can take up
                     to a minute.

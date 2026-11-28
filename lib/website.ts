@@ -15,7 +15,7 @@ const NON_HALAL_RE_G =
 
 /** Hosts that only serve login walls or are not the business's own site. */
 const SKIP_HOSTS =
-  /(^|\.)(facebook\.com|instagram\.com|twitter\.com|x\.com|tiktok\.com|linkedin\.com|youtube\.com|google\.com|yelp\.(com|ca)|tripadvisor\.(com|ca)|ubereats\.com|doordash\.com|skipthedishes\.com)$/i;
+  /(^|\.)(facebook\.com|instagram\.com|twitter\.com|x\.com|tiktok\.com|linkedin\.com|youtube\.com|google\.com|yelp\.[a-z.]+|tripadvisor\.[a-z.]+|ubereats\.com|doordash\.com|skipthedishes\.com|grubhub\.com|deliveroo\.[a-z.]+|just-eat\.[a-z.]+|lieferando\.[a-z]+|thuisbezorgd\.nl)$/i;
 
 function isPrivateHost(host: string): boolean {
   return (

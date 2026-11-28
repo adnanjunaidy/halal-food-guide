@@ -3,9 +3,10 @@
 import { useState } from "react";
 import type { ProductDTO } from "@/lib/types";
 
-export default function Products() {
+export default function Products({ country }: { country: string | null }) {
   const [q, setQ] = useState("");
-  const [canada, setCanada] = useState(false);
+  const [local, setLocal] = useState(false);
+  const inCountry = local && country ? country : null;
   const [products, setProducts] = useState<ProductDTO[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -16,7 +17,7 @@ export default function Products() {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`/api/products?q=${encodeURIComponent(q)}${canada ? "&canada=1" : ""}`);
+      const res = await fetch(`/api/products?q=${encodeURIComponent(q)}${inCountry ? `&country=${encodeURIComponent(inCountry)}` : ""}`);
       const json = await res.json();
       if (!res.ok) throw new Error(json.error ?? "Product search failed");
       setProducts(json.products);
@@ -37,10 +38,12 @@ export default function Products() {
           placeholder="Search halal-labelled products, e.g. chicken nuggets"
           aria-label="Product search"
         />
-        <label className="check">
-          <input type="checkbox" checked={canada} onChange={(e) => setCanada(e.target.checked)} />
-          Sold in Canada
-        </label>
+        {country && (
+          <label className="check">
+            <input type="checkbox" checked={local} onChange={(e) => setLocal(e.target.checked)} />
+            Sold in {country}
+          </label>
+        )}
         <button className="primary" disabled={loading || q.trim().length < 2}>
           {loading ? "Searching…" : "Search"}
         </button>
@@ -53,7 +56,7 @@ export default function Products() {
 
       {error && <p className="error">{error}</p>}
       {products && products.length === 0 && !error && (
-        <p className="empty">No halal-labelled products match that search{canada ? " in Canada" : ""}.</p>
+        <p className="empty">No halal-labelled products match that search{inCountry ? ` in ${inCountry}` : ""}.</p>
       )}
 
       <div className="product-grid">

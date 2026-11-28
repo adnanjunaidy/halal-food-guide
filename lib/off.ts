@@ -56,10 +56,10 @@ async function getJson(url: string): Promise<unknown> {
 }
 
 /** Open Food Facts' current search service. */
-async function searchNew(q: string, canadaOnly: boolean): Promise<OffProduct[]> {
+async function searchNew(q: string, countryTag: string | null): Promise<OffProduct[]> {
   // Strip query-syntax characters so the text is treated as plain words.
   const words = q.replace(/[^\p{L}\p{N}\s'-]/gu, " ").replace(/\s+/g, " ").trim();
-  const query = `${words} labels:"en:halal"${canadaOnly ? ' countries:"en:canada"' : ""}`;
+  const query = `${words} labels:"en:halal"${countryTag ? ` countries:"${countryTag}"` : ""}`;
   const params = new URLSearchParams({ q: query, page_size: "48", fields: FIELDS });
   const json = (await getJson(`https://search.openfoodfacts.org/search?${params}`)) as { hits?: OffProduct[] };
   if (!Array.isArray(json.hits)) throw new Error("Open Food Facts returned an unexpected response");
@@ -67,7 +67,7 @@ async function searchNew(q: string, canadaOnly: boolean): Promise<OffProduct[]> 
 }
 
 /** The older search endpoint, used when the new one is unavailable. */
-async function searchLegacy(q: string, canadaOnly: boolean): Promise<OffProduct[]> {
+async function searchLegacy(q: string, countryTag: string | null): Promise<OffProduct[]> {
   const params = new URLSearchParams({
     search_terms: q,
     tagtype_0: "labels",
@@ -77,10 +77,10 @@ async function searchLegacy(q: string, canadaOnly: boolean): Promise<OffProduct[
     page_size: "48",
     fields: FIELDS,
   });
-  if (canadaOnly) {
+  if (countryTag) {
     params.set("tagtype_1", "countries");
     params.set("tag_contains_1", "contains");
-    params.set("tag_1", "en:canada");
+    params.set("tag_1", countryTag);
   }
   const json = (await getJson(`https://world.openfoodfacts.org/cgi/search.pl?${params}`)) as {
     products?: OffProduct[];
@@ -90,10 +90,13 @@ async function searchLegacy(q: string, canadaOnly: boolean): Promise<OffProduct[
 
 export async function searchProducts(
   query: string,
-  canadaOnly: boolean,
+  country: string | null,
 ): Promise<{ products: ProductDTO[]; cached: boolean }> {
   const q = query.trim().toLowerCase().slice(0, 80);
-  const key = `${canadaOnly ? "ca" : "world"}:${q}`;
+  // Open Food Facts country tags are the English name, lower case and hyphenated.
+  const slug = (country ?? "").toLowerCase().replace(/[^a-z]+/g, "-").replace(/^-|-$/g, "");
+  const countryTag = slug ? `en:${slug}` : null;
+  const key = `${slug || "world"}:${q}`;
   const hit = db().prepare(`SELECT results_json, fetched_at FROM product_searches WHERE query=?`).get(key) as
     | { results_json: string; fetched_at: number }
     | undefined;
@@ -101,7 +104,7 @@ export async function searchProducts(
     return { products: JSON.parse(hit.results_json), cached: true };
   }
 
-  const raw = await searchNew(q, canadaOnly).catch(() => searchLegacy(q, canadaOnly));
+  const raw = await searchNew(q, countryTag).catch(() => searchLegacy(q, countryTag));
 
   const products: ProductDTO[] = raw
     .filter((p) => p.code && (p.product_name_en || p.product_name))

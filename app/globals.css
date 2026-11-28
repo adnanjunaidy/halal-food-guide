@@ -129,6 +129,33 @@ select {
   font-weight: 600;
 }
 
+.secondary {
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--accent);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.secondary:disabled {
+  opacity: 0.6;
+}
+
+@media (max-width: 560px) {
+  .searchbar {
+    flex-wrap: wrap;
+  }
+  .searchbar input {
+    flex-basis: 100%;
+  }
+  .searchbar .secondary {
+    flex: 1;
+  }
+}
+
 .link {
   border: 0;
   background: none;
