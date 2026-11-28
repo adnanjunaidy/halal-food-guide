@@ -475,6 +475,21 @@ select {
   font-size: 14px;
 }
 
+.name-find {
+  display: grid;
+  gap: 4px;
+}
+
+.name-find input {
+  width: 100%;
+}
+
+.name-find-help {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
 .report-line {
   margin: 8px 0 0;
   padding: 6px 8px;

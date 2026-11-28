@@ -39,6 +39,8 @@ export default function App() {
   const [categories, setCategories] = useState<Set<Category>>(new Set(["restaurant", "store"]));
   const [minConf, setMinConf] = useState(0);
   const [sort, setSort] = useState<Sort>("distance");
+  const [nameQuery, setNameQuery] = useState("");
+  const [lookup, setLookup] = useState<{ busy: boolean; message: string | null }>({ busy: false, message: null });
 
   const centreRef = useRef<(() => { lat: number; lon: number }) | null>(null);
   const requestId = useRef(0);
@@ -205,13 +207,40 @@ export default function App() {
     search({ ...circle, radiusM: km * 1000 });
   }
 
+  /** Ask OpenStreetMap for a place by name when the halal search didn't list it. */
+  async function lookUpByName() {
+    const q = nameQuery.trim();
+    if (q.length < 3) return;
+    const id = requestId.current;
+    setLookup({ busy: true, message: null });
+    try {
+      const res = await fetch(`/api/lookup?q=${encodeURIComponent(q)}&${circleQuery(circle)}`);
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error ?? "Lookup failed");
+      if (id !== requestId.current) return;
+      setData((prev) => ({ ...prev, places: json.places, queue: json.queue }));
+      const n = json.matched.length;
+      setLookup({
+        busy: false,
+        message: n
+          ? `OpenStreetMap has ${n} matching place${n === 1 ? "" : "s"} in this area. ${n === 1 ? "It is" : "They are"} being checked now; you can also call and report.`
+          : `OpenStreetMap has no food place named "${q}" inside this circle. Try a shorter name or a larger radius.`,
+      });
+    } catch (e) {
+      setLookup({ busy: false, message: e instanceof Error ? e.message : "Lookup failed" });
+    }
+  }
+
   const visible = useMemo(() => {
-    const list = (data?.places ?? []).filter(
-      (p) =>
-        labels.has(p.label) &&
+    const needle = nameQuery.trim().toLowerCase();
+    const list = (data?.places ?? []).filter((p) =>
+      // A name search shows every match, whatever the other filters say.
+      needle
+        ? p.name.toLowerCase().includes(needle)
+        : labels.has(p.label) &&
         categories.has(p.category) &&
         // Places still being checked have no confidence yet; keep them visible unless a minimum is set.
-        (minConf === 0 || (!isChecking(p) && p.confidence * 100 >= minConf)),
+          (minConf === 0 || (!isChecking(p) && p.confidence * 100 >= minConf)),
     );
     if (sort === "best") {
       list.sort(
@@ -221,7 +250,7 @@ export default function App() {
       list.sort((a, b) => a.distanceM - b.distanceM);
     }
     return list;
-  }, [data, labels, categories, minConf, sort]);
+  }, [data, labels, categories, minConf, sort, nameQuery]);
 
   const counts = useMemo(() => {
     const c = { fully_halal: 0, halal_options: 0, unclear: 0, not_halal: 0, restaurant: 0, store: 0 };
@@ -341,6 +370,40 @@ export default function App() {
                     Butchers &amp; grocers <span className="count">{counts.store}</span>
                   </button>
                 </div>
+                <div className="name-find">
+                  <input
+                    type="search"
+                    value={nameQuery}
+                    onChange={(e) => {
+                      setNameQuery(e.target.value);
+                      setLookup({ busy: false, message: null });
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") lookUpByName();
+                    }}
+                    placeholder="Find a place by name"
+                    aria-label="Find a place by name"
+                  />
+                  {nameQuery.trim().length >= 3 && (
+                    <p className="name-find-help">
+                      {lookup.busy ? (
+                        <>
+                          <span className="spinner" aria-hidden /> Asking OpenStreetMap…
+                        </>
+                      ) : (
+                        lookup.message ?? (
+                          <>
+                            Not in the list?{" "}
+                            <button className="link" onClick={lookUpByName}>
+                              Look it up in this area
+                            </button>{" "}
+                            to add it, then call and report what they say.
+                          </>
+                        )
+                      )}
+                    </p>
+                  )}
+                </div>
                 <div className="filter-row">
                   <label className="slider">
                     <span>Minimum confidence: {minConf}%</span>
@@ -449,9 +512,11 @@ export default function App() {
                 ))}
                 {!loading && !error && data && visible.length === 0 && (
                   <p className="empty">
-                    {total === 0
-                      ? "No halal candidates found in this area. Try a larger radius."
-                      : "No places match these filters."}
+                    {nameQuery.trim()
+                      ? "No place in the list has that name."
+                      : total === 0
+                        ? "No halal candidates found in this area. Try a larger radius."
+                        : "No places match these filters."}
                   </p>
                 )}
               </div>

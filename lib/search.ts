@@ -1,8 +1,8 @@
 import { db, tx, TTL_MS } from "./db";
 import { bbox, haversineM } from "./geo";
-import { fetchOverpass, type Candidate } from "./overpass";
+import { fetchOverpass, fetchOverpassByName, type Candidate } from "./overpass";
 import { fetchGooglePlaces, googleEnabled, sameBusiness, type GooglePlace } from "./google";
-import { communityEnabled, grantResearchBudget, kickWorker, workerStatus } from "./worker";
+import { communityEnabled, ensureResearchBudget, grantResearchBudget, kickWorker, workerStatus } from "./worker";
 import type { PlaceDTO, PlaceRow, QueueInfo, SearchResponse } from "./types";
 
 function maxNewPerSearch(): number {
@@ -198,6 +198,31 @@ function findCoveringSearch(lat: number, lon: number, radiusM: number, needGoogl
   return rows.find(
     (s) => haversineM(lat, lon, s.lat, s.lon) + radiusM <= s.radius_m + 1 && (!needGoogle || s.google_used === 1),
   );
+}
+
+/**
+ * Add food places matching a name to the cache and check them straight away.
+ * For places the halal search skipped because nothing about them looked halal.
+ */
+export async function lookupByName(
+  name: string,
+  lat: number,
+  lon: number,
+  radiusM: number,
+): Promise<SearchResponse & { matched: string[] }> {
+  const found = await fetchOverpassByName(name, lat, lon, radiusM);
+  const now = Date.now();
+  const toFront = db().prepare(
+    `UPDATE places SET priority=0, status=CASE WHEN status='deferred' THEN 'pending' ELSE status END WHERE id=?`,
+  );
+  tx(() => {
+    for (const c of found) {
+      upsertOsm(c, now);
+      toFront.run(c.id);
+    }
+  });
+  if (found.length) ensureResearchBudget(found.length);
+  return { ...getPlaces(lat, lon, radiusM), matched: found.map((c) => c.id) };
 }
 
 export async function runSearch(lat: number, lon: number, radiusM: number, force = false): Promise<SearchResponse> {

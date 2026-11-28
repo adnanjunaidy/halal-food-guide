@@ -58,6 +58,19 @@ function buildQuery(lat: number, lon: number, radiusM: number): string {
 out center tags;`;
 }
 
+/** Any food place whose name contains the given text, halal-looking or not. */
+function buildNameQuery(name: string, lat: number, lon: number, radiusM: number): string {
+  const a = `(around:${Math.round(radiusM)},${lat.toFixed(5)},${lon.toFixed(5)})`;
+  // Anything that isn't a letter, digit or space becomes a wildcard, which also keeps the query well-formed.
+  const re = name.trim().slice(0, 60).replace(/[^\p{L}\p{N} ]/gu, ".").replace(/ +/g, " ");
+  return `[out:json][timeout:60];
+(
+  nwr["name"~"${re}",i]["amenity"~"^(restaurant|fast_food|cafe|food_court|ice_cream)$"]${a};
+  nwr["name"~"${re}",i]["shop"~"^(butcher|supermarket|convenience|greengrocer|deli|grocery|food|spices|bakery|seafood|pastry|confectionery)$"]${a};
+);
+out center tags 25;`;
+}
+
 export function normaliseUrl(raw: string | undefined): string | null {
   if (!raw) return null;
   let u = raw.split(";")[0].trim();
@@ -117,8 +130,17 @@ function toCandidate(el: OverpassElement): Candidate | null {
   };
 }
 
-export async function fetchOverpass(lat: number, lon: number, radiusM: number): Promise<Candidate[]> {
-  const body = "data=" + encodeURIComponent(buildQuery(lat, lon, radiusM));
+export function fetchOverpass(lat: number, lon: number, radiusM: number): Promise<Candidate[]> {
+  return runQuery(buildQuery(lat, lon, radiusM), 100_000);
+}
+
+/** Look up food places by name inside a circle, for places the halal search did not pick up. */
+export function fetchOverpassByName(name: string, lat: number, lon: number, radiusM: number): Promise<Candidate[]> {
+  return runQuery(buildNameQuery(name, lat, lon, radiusM), 70_000);
+}
+
+async function runQuery(query: string, timeoutMs: number): Promise<Candidate[]> {
+  const body = "data=" + encodeURIComponent(query);
   let lastErr: unknown;
   for (const endpoint of ENDPOINTS) {
     try {
@@ -130,7 +152,7 @@ export async function fetchOverpass(lat: number, lon: number, radiusM: number): 
           Accept: "application/json",
         },
         body,
-        signal: AbortSignal.timeout(100_000),
+        signal: AbortSignal.timeout(timeoutMs),
       });
       if (!res.ok) throw new Error(`Overpass ${new URL(endpoint).host} returned HTTP ${res.status}`);
       const json = (await res.json()) as { elements?: OverpassElement[]; remark?: string };

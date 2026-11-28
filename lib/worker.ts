@@ -56,6 +56,11 @@ export function grantResearchBudget(): void {
   state.researchBudget = communityEnabled() ? envInt("COMMUNITY_MAX_PER_SEARCH", 40, 1, 500) : 0;
 }
 
+/** Make sure at least n community lookups can run, e.g. for places the user asked about by name. */
+export function ensureResearchBudget(n: number): void {
+  if (communityEnabled()) state.researchBudget = Math.max(state.researchBudget, n);
+}
+
 /** Where a place goes once the website check has left it unclear. */
 function afterUnclear(): "research" | "done" {
   return communityEnabled() ? "research" : "done";
