@@ -124,7 +124,17 @@ export default function App() {
     } catch {
       /* no usable saved area */
     }
-    locateMe(DEFAULT_CIRCLE.radiusM, () => search(DEFAULT_CIRCLE));
+    // Only locate automatically if this page already has permission; a permission prompt
+    // nobody answers would leave the page empty. Otherwise the button asks when pressed.
+    const fallback = () => search(DEFAULT_CIRCLE);
+    if (!navigator.permissions?.query) {
+      fallback();
+      return;
+    }
+    navigator.permissions
+      .query({ name: "geolocation" })
+      .then((p) => (p.state === "granted" ? locateMe(DEFAULT_CIRCLE.radiusM, fallback) : fallback()))
+      .catch(fallback);
   }, [search, locateMe]);
 
   // Remember the area for next time.
