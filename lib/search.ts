@@ -41,6 +41,10 @@ function toDTO(r: PlaceRow & { distanceM: number }): PlaceDTO {
     classifiedBy: r.classified_by,
     status: r.status,
     checkedAt: r.checked_at,
+    report:
+      r.report_outcome && r.reported_at
+        ? { outcome: r.report_outcome, note: r.report_note, at: r.reported_at }
+        : null,
     distanceM: Math.round(r.distanceM),
   };
 }
@@ -68,15 +72,18 @@ function tagLabel(tag: string) {
 
 function upsertOsm(c: Candidate, now: number): void {
   const d = db();
-  const existing = d.prepare(`SELECT id, osm_halal_tag, fetched_at, source FROM places WHERE id=?`).get(c.id) as
-    | Pick<PlaceRow, "id" | "osm_halal_tag" | "fetched_at" | "source">
+  const existing = d.prepare(`SELECT id, osm_halal_tag, fetched_at, report_outcome FROM places WHERE id=?`).get(c.id) as
+    | Pick<PlaceRow, "id" | "osm_halal_tag" | "fetched_at" | "report_outcome">
     | undefined;
 
   const fresh = existing && now - existing.fetched_at < TTL_MS;
   const tagChanged = existing && (existing.osm_halal_tag ?? null) !== c.halalTag;
 
-  if (fresh && !tagChanged) {
-    // Still within the 30-day window: keep its classification, just refresh the basics.
+  // A label the user got by calling the place outranks anything automatic, however old.
+  const userLabelled = Boolean(existing?.report_outcome && existing.report_outcome !== "no_answer");
+
+  if (userLabelled || (fresh && !tagChanged)) {
+    // Keep its classification, just refresh the basics.
     d.prepare(
       `UPDATE places SET name=?, category=?, kind=?, cuisine=?, lat=?, lon=?,
          address=COALESCE(?, address), phone=COALESCE(?, phone), website=COALESCE(?, website) WHERE id=?`,

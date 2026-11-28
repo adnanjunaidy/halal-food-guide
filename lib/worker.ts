@@ -104,14 +104,15 @@ async function gatherEvidence(row: PlaceRow): Promise<void> {
       .prepare(
         `UPDATE places SET label='unclear', confidence=0, evidence=?, source_url=?, certifier=NULL,
            classified_by='no_evidence', status=?, evidence_json=NULL, attempts=0, last_error=NULL, checked_at=?
-         WHERE id=?`,
+         WHERE id=?
+           AND (report_outcome IS NULL OR report_outcome='no_answer')`,
       )
       .run(why, hasSite && reached ? row.website : fallbackUrl(row), afterUnclear(), now, row.id);
     return;
   }
 
   db()
-    .prepare(`UPDATE places SET evidence_json=?, status='ready' WHERE id=?`)
+    .prepare(`UPDATE places SET evidence_json=?, status='ready' WHERE id=? AND (report_outcome IS NULL OR report_outcome='no_answer')`)
     .run(JSON.stringify(sources), row.id);
 }
 
@@ -139,7 +140,7 @@ function markFailed(row: PlaceRow, reason: string, usageLimit: boolean): void {
       .prepare(
         `UPDATE places SET label='unclear', confidence=0, classified_by='failed', status='done',
            evidence='The automatic check failed repeatedly; it will be tried again when this entry expires.',
-           source_url=?, attempts=?, last_error=?, checked_at=? WHERE id=?`,
+           source_url=?, attempts=?, last_error=?, checked_at=? WHERE id=? AND (report_outcome IS NULL OR report_outcome='no_answer')`,
       )
       .run(fallbackUrl(row), attempts, reason, now, row.id);
     return;
@@ -148,7 +149,7 @@ function markFailed(row: PlaceRow, reason: string, usageLimit: boolean): void {
   db()
     .prepare(
       `UPDATE places SET label='unclear', confidence=0, status='retry', classified_by=NULL,
-         evidence=?, source_url=?, attempts=?, next_retry_at=?, last_error=?, checked_at=? WHERE id=?`,
+         evidence=?, source_url=?, attempts=?, next_retry_at=?, last_error=?, checked_at=? WHERE id=? AND (report_outcome IS NULL OR report_outcome='no_answer')`,
     )
     .run(
       usageLimit
@@ -190,7 +191,7 @@ async function classify(rows: PlaceRow[]): Promise<void> {
   const now = Date.now();
   const update = db().prepare(
     `UPDATE places SET label=?, confidence=?, evidence=?, source_url=?, certifier=?, classified_by='claude',
-       status=?, attempts=0, next_retry_at=NULL, last_error=NULL, checked_at=? WHERE id=?`,
+       status=?, attempts=0, next_retry_at=NULL, last_error=NULL, checked_at=? WHERE id=? AND (report_outcome IS NULL OR report_outcome='no_answer')`,
   );
   for (const r of rows) {
     const res = results.get(r.id);
@@ -219,7 +220,7 @@ async function research(rows: PlaceRow[]): Promise<void> {
     `UPDATE places SET attempts=attempts+1, last_error=?,
        status=CASE WHEN attempts+1 >= ? THEN 'done' ELSE 'research' END,
        community_checked_at=CASE WHEN attempts+1 >= ? THEN ? ELSE community_checked_at END
-     WHERE id=?`,
+     WHERE id=? AND (report_outcome IS NULL OR report_outcome='no_answer')`,
   );
   const fail = (r: PlaceRow, reason: string) =>
     giveUpOrRequeue.run(reason, MAX_RESEARCH_ATTEMPTS, MAX_RESEARCH_ATTEMPTS, Date.now(), r.id);
@@ -240,10 +241,10 @@ async function research(rows: PlaceRow[]): Promise<void> {
   const now = Date.now();
   const found = db().prepare(
     `UPDATE places SET label=?, confidence=?, evidence=?, source_url=?, certifier=?, classified_by=?,
-       status='done', attempts=0, last_error=NULL, checked_at=?, community_checked_at=? WHERE id=?`,
+       status='done', attempts=0, last_error=NULL, checked_at=?, community_checked_at=? WHERE id=? AND (report_outcome IS NULL OR report_outcome='no_answer')`,
   );
   const nothing = db().prepare(
-    `UPDATE places SET evidence=?, status='done', attempts=0, last_error=NULL, community_checked_at=? WHERE id=?`,
+    `UPDATE places SET evidence=?, status='done', attempts=0, last_error=NULL, community_checked_at=? WHERE id=? AND (report_outcome IS NULL OR report_outcome='no_answer')`,
   );
   for (const r of rows) {
     const res = results.get(r.id);

@@ -12,8 +12,10 @@ const DEFAULT_COUNTRY = "Canada";
 const STORAGE_KEY = "hfg:last-area";
 const DEFAULT_CIRCLE: Circle = { lat: 43.7, lon: -79.4, radiusM: 10000 };
 const RADII_KM = [1, 2, 5, 10, 15, 25];
-const LABELS: Label[] = ["fully_halal", "halal_options", "unclear"];
-const LABEL_RANK: Record<Label, number> = { fully_halal: 0, halal_options: 1, unclear: 2 };
+const LABELS: Label[] = ["fully_halal", "halal_options", "unclear", "not_halal"];
+/** Places you were told are not halal stay hidden until you switch that filter on. */
+const DEFAULT_LABELS: Label[] = ["fully_halal", "halal_options", "unclear"];
+const LABEL_RANK: Record<Label, number> = { fully_halal: 0, halal_options: 1, unclear: 2, not_halal: 3 };
 
 type Sort = "distance" | "best";
 
@@ -33,7 +35,7 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  const [labels, setLabels] = useState<Set<Label>>(new Set(LABELS));
+  const [labels, setLabels] = useState<Set<Label>>(new Set(DEFAULT_LABELS));
   const [categories, setCategories] = useState<Set<Category>>(new Set(["restaurant", "store"]));
   const [minConf, setMinConf] = useState(0);
   const [sort, setSort] = useState<Sort>("distance");
@@ -210,7 +212,7 @@ export default function App() {
   }, [data, labels, categories, minConf, sort]);
 
   const counts = useMemo(() => {
-    const c = { fully_halal: 0, halal_options: 0, unclear: 0, restaurant: 0, store: 0 };
+    const c = { fully_halal: 0, halal_options: 0, unclear: 0, not_halal: 0, restaurant: 0, store: 0 };
     for (const p of data?.places ?? []) {
       c[p.label]++;
       c[p.category]++;
@@ -297,7 +299,7 @@ export default function App() {
             <aside className="sidebar">
               <div className="filters">
                 <div className="chips" role="group" aria-label="Label">
-                  {LABELS.map((l) => (
+                  {LABELS.filter((l) => l !== "not_halal" || counts.not_halal > 0).map((l) => (
                     <button
                       key={l}
                       className={`chip chip-${l} ${labels.has(l) ? "chip-on" : ""}`}

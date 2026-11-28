@@ -22,12 +22,12 @@ CREATE TABLE IF NOT EXISTS places (
   google_maps_url TEXT,
   google_reviews_json TEXT,          -- review excerpts, only when a Google key is set
   evidence_json TEXT,                -- [{url, text}] snippets sent to the classifier
-  label TEXT NOT NULL DEFAULT 'unclear',   -- fully_halal | halal_options | unclear
+  label TEXT NOT NULL DEFAULT 'unclear',   -- fully_halal | halal_options | unclear | not_halal (phone report only)
   confidence REAL NOT NULL DEFAULT 0,
   evidence TEXT,
   source_url TEXT,
   certifier TEXT,
-  classified_by TEXT,                -- osm_tag | claude | community | web_search | no_evidence | failed
+  classified_by TEXT,                -- osm_tag | claude | community | web_search | no_evidence | failed | user_report
   status TEXT NOT NULL DEFAULT 'deferred', -- deferred | pending | ready | retry | research | done
   priority REAL NOT NULL DEFAULT 0,  -- distance from the search centre; lower is sooner
   attempts INTEGER NOT NULL DEFAULT 0,
@@ -35,7 +35,10 @@ CREATE TABLE IF NOT EXISTS places (
   last_error TEXT,
   fetched_at INTEGER NOT NULL,       -- when source data was pulled (30-day TTL)
   checked_at INTEGER,                -- when it was last classified
-  community_checked_at INTEGER       -- when Reddit/forums/reviews were last searched for it
+  community_checked_at INTEGER,      -- when Reddit/forums/reviews were last searched for it
+  report_outcome TEXT,               -- the user's phone report: fully_halal | halal_options | not_halal | no_answer
+  report_note TEXT,
+  reported_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_places_geo ON places(lat, lon);
 CREATE INDEX IF NOT EXISTS idx_places_status ON places(status, priority);
@@ -72,10 +75,16 @@ export function db(): DatabaseSync {
     const d = new DatabaseSync(path.join(dir, "halal.db"));
     d.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
     d.exec(SCHEMA);
-    // Databases created before the community check existed lack this column.
+    // Databases created by an earlier version lack the newer columns.
     const cols = d.prepare("PRAGMA table_info(places)").all() as { name: string }[];
-    if (!cols.some((c) => c.name === "community_checked_at")) {
-      d.exec("ALTER TABLE places ADD COLUMN community_checked_at INTEGER");
+    const added = {
+      community_checked_at: "INTEGER",
+      report_outcome: "TEXT",
+      report_note: "TEXT",
+      reported_at: "INTEGER",
+    };
+    for (const [name, type] of Object.entries(added)) {
+      if (!cols.some((c) => c.name === name)) d.exec(`ALTER TABLE places ADD COLUMN ${name} ${type}`);
     }
     g.__halalDb = d;
   }

@@ -291,6 +291,7 @@ select {
 .chip-fully_halal { --c: var(--full); }
 .chip-halal_options { --c: var(--options); }
 .chip-unclear { --c: var(--unclear); }
+.chip-not_halal { --c: #b91c1c; }
 .chip-store { --c: var(--store); }
 
 .chip-on {
@@ -456,6 +457,7 @@ select {
 .badge-fully_halal { --c: var(--full); }
 .badge-halal_options { --c: var(--options); }
 .badge-unclear { --c: var(--unclear); }
+.badge-not_halal { --c: #b91c1c; }
 .badge-store { --c: var(--store); }
 .badge-cert { --c: var(--accent); }
 .badge-community { --c: #0369a1; }

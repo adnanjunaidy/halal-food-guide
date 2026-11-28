@@ -1,4 +1,7 @@
-export type Label = "fully_halal" | "halal_options" | "unclear";
+/** "not_halal" is only ever set by the user's own phone report, never by the automatic checks. */
+export type Label = "fully_halal" | "halal_options" | "unclear" | "not_halal";
+/** What the user was told when they called the place. */
+export type ReportOutcome = "fully_halal" | "halal_options" | "not_halal" | "no_answer";
 export type Category = "restaurant" | "store";
 
 /**
@@ -14,8 +17,10 @@ export type Status = "deferred" | "pending" | "ready" | "retry" | "research" | "
 /**
  * community:  from Reddit, forums, directories or reviews found by web search (second-hand).
  * web_search: a first-party or certifier statement found by web search.
+ * user_report: the user called the place and recorded what they were told.
  */
-export type ClassifiedBy = "osm_tag" | "claude" | "community" | "web_search" | "no_evidence" | "failed";
+export type ClassifiedBy =
+  | "osm_tag" | "claude" | "community" | "web_search" | "no_evidence" | "failed" | "user_report";
 
 export interface EvidenceSource {
   url: string;
@@ -54,6 +59,9 @@ export interface PlaceRow {
   fetched_at: number;
   checked_at: number | null;
   community_checked_at: number | null;
+  report_outcome: ReportOutcome | null;
+  report_note: string | null;
+  reported_at: number | null;
 }
 
 /** What the browser receives. */
@@ -76,6 +84,8 @@ export interface PlaceDTO {
   classifiedBy: ClassifiedBy | null;
   status: Status;
   checkedAt: number | null;
+  /** The user's own phone report, if they made one. */
+  report: { outcome: ReportOutcome; note: string | null; at: number } | null;
   distanceM: number;
 }
 
