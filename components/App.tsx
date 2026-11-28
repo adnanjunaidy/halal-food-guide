@@ -155,6 +155,18 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [data, loading, checking, retrying, researching, circle]);
 
+  /** Re-read the current area from the cache, e.g. after a phone report is saved. */
+  const reload = useCallback(async () => {
+    const id = requestId.current;
+    try {
+      const res = await fetch(`/api/places?${circleQuery(circle)}`);
+      const json = await res.json();
+      if (res.ok && id === requestId.current) setData((prev) => ({ ...prev, ...json }));
+    } catch {
+      /* the next poll or search will catch up */
+    }
+  }, [circle]);
+
   async function searchLocation(e: React.FormEvent) {
     e.preventDefault();
     const q = location.trim();
@@ -292,6 +304,9 @@ export default function App() {
                 <li><span className="pin" style={{ background: COLOURS.fully_halal }} /> Fully halal</li>
                 <li><span className="pin" style={{ background: COLOURS.halal_options }} /> Halal options</li>
                 <li><span className="pin" style={{ background: COLOURS.unclear }} /> Unclear</li>
+                {counts.not_halal > 0 && (
+                  <li><span className="pin" style={{ background: COLOURS.not_halal }} /> Not halal</li>
+                )}
                 <li><span className="pin pin-store" style={{ background: COLOURS.store }} /> Store</li>
               </ul>
             </section>
@@ -423,7 +438,14 @@ export default function App() {
 
               <div className="cards">
                 {visible.map((p) => (
-                  <PlaceCard key={p.id} place={p} selected={p.id === selectedId} onSelect={setSelectedId} />
+                  <PlaceCard
+                    key={p.id}
+                    place={p}
+                    selected={p.id === selectedId}
+                    onSelect={setSelectedId}
+                    area={location}
+                    onChanged={reload}
+                  />
                 ))}
                 {!loading && !error && data && visible.length === 0 && (
                   <p className="empty">
