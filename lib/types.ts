@@ -6,11 +6,16 @@ export type Category = "restaurant" | "store";
  * pending:  waiting for its website to be fetched.
  * ready:    evidence gathered, waiting for a Claude batch.
  * retry:    Claude call failed; will be retried after next_retry_at.
+ * research: still unclear after the website check; waiting for a community web search.
  * done:     classified (or confirmed as having no evidence).
  */
-export type Status = "deferred" | "pending" | "ready" | "retry" | "done";
+export type Status = "deferred" | "pending" | "ready" | "retry" | "research" | "done";
 
-export type ClassifiedBy = "osm_tag" | "claude" | "no_evidence" | "failed";
+/**
+ * community:  from Reddit, forums, directories or reviews found by web search (second-hand).
+ * web_search: a first-party or certifier statement found by web search.
+ */
+export type ClassifiedBy = "osm_tag" | "claude" | "community" | "web_search" | "no_evidence" | "failed";
 
 export interface EvidenceSource {
   url: string;
@@ -48,6 +53,7 @@ export interface PlaceRow {
   last_error: string | null;
   fetched_at: number;
   checked_at: number | null;
+  community_checked_at: number | null;
 }
 
 /** What the browser receives. */
@@ -80,6 +86,10 @@ export interface QueueInfo {
   retrying: number;
   /** Places in this area over the per-search cap, not yet queued. */
   deferred: number;
+  /** Unclear places in this area waiting for a community web search. */
+  research: number;
+  /** The community search is currently working through its allowance. */
+  researchActive: boolean;
   /** Set when Claude classification is paused (e.g. usage limit). Epoch ms. */
   pausedUntil: number | null;
   lastError: string | null;

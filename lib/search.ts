@@ -2,7 +2,7 @@ import { db, tx, TTL_MS } from "./db";
 import { bbox, haversineM } from "./geo";
 import { fetchOverpass, type Candidate } from "./overpass";
 import { fetchGooglePlaces, googleEnabled, sameBusiness, type GooglePlace } from "./google";
-import { kickWorker, workerStatus } from "./worker";
+import { communityEnabled, grantResearchBudget, kickWorker, workerStatus } from "./worker";
 import type { PlaceDTO, PlaceRow, QueueInfo, SearchResponse } from "./types";
 
 function maxNewPerSearch(): number {
@@ -49,11 +49,12 @@ function toDTO(r: PlaceRow & { distanceM: number }): PlaceDTO {
 export function getPlaces(lat: number, lon: number, radiusM: number): SearchResponse {
   kickWorker();
   const rows = rowsInCircle(lat, lon, radiusM);
-  const queue: QueueInfo = { checking: 0, retrying: 0, deferred: 0, ...workerStatus() };
+  const queue: QueueInfo = { checking: 0, retrying: 0, deferred: 0, research: 0, ...workerStatus() };
   for (const r of rows) {
     if (r.status === "pending" || r.status === "ready") queue.checking++;
     else if (r.status === "retry") queue.retrying++;
     else if (r.status === "deferred") queue.deferred++;
+    else if (r.status === "research") queue.research++;
   }
   return { places: rows.map(toDTO), queue };
 }
@@ -97,7 +98,8 @@ function upsertOsm(c: Candidate, now: number): void {
         osm_halal_tag=excluded.osm_halal_tag, label=excluded.label, confidence=excluded.confidence,
         evidence=excluded.evidence, source_url=excluded.source_url, certifier=NULL,
         classified_by=excluded.classified_by, status=excluded.status, attempts=0, next_retry_at=NULL,
-        last_error=NULL, evidence_json=NULL, fetched_at=excluded.fetched_at, checked_at=excluded.checked_at`,
+        last_error=NULL, evidence_json=NULL, community_checked_at=NULL,
+        fetched_at=excluded.fetched_at, checked_at=excluded.checked_at`,
   ).run(
     c.id, c.name, c.category, c.kind, c.cuisine, c.lat, c.lon, c.address, c.phone, c.website,
     c.halalTag,
@@ -155,18 +157,30 @@ function promoteDeferred(lat: number, lon: number, radiusM: number): void {
   const room = Math.max(0, maxNewPerSearch() - active);
   const setPriority = db().prepare(`UPDATE places SET priority=? WHERE id=?`);
   const promote = db().prepare(`UPDATE places SET status='pending', priority=? WHERE id=?`);
+  const toResearch = db().prepare(`UPDATE places SET status='research', attempts=0, priority=? WHERE id=?`);
+  const community = communityEnabled();
   let promoted = 0;
   tx(() => {
     for (const r of rows) {
       if (r.status === "deferred" && promoted < room) {
         promote.run(r.distanceM, r.id);
         promoted++;
-      } else if (r.status === "pending" || r.status === "ready" || r.status === "retry") {
+      } else if (r.status === "pending" || r.status === "ready" || r.status === "retry" || r.status === "research") {
         // The newest search goes to the front of the queue.
         setPriority.run(r.distanceM, r.id);
+      } else if (
+        community &&
+        r.status === "done" &&
+        r.label === "unclear" &&
+        r.community_checked_at == null &&
+        (r.classified_by === "no_evidence" || r.classified_by === "claude")
+      ) {
+        // Unclear after the website check and never looked up in community sources.
+        toResearch.run(r.distanceM, r.id);
       }
     }
   });
+  grantResearchBudget();
 }
 
 /** A previous Overpass pull, under 30 days old, that fully contains this circle. */

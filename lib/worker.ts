@@ -2,16 +2,26 @@ import { db } from "./db";
 import { classifyBatch, ClaudeCliError, type ClassifyInput } from "./claude";
 import { gatherWebsiteEvidence, HALAL_RE, isFetchableWebsite } from "./website";
 import { osmUrlFromId } from "./overpass";
+import { researchBatch, type ResearchInput } from "./research";
 import type { EvidenceSource, PlaceRow } from "./types";
 
 const FETCH_CONCURRENCY = 6;
 const MAX_ATTEMPTS = 5;
+const MAX_RESEARCH_ATTEMPTS = 3;
 const LIMIT_PAUSE_MS = 60 * 60 * 1000;
 const ERROR_PAUSE_MS = 2 * 60 * 1000;
 
-function batchSize(): number {
-  const n = Number(process.env.CLASSIFY_BATCH_SIZE);
-  return Number.isFinite(n) && n >= 1 ? Math.min(20, Math.max(1, Math.round(n))) : 15;
+function envInt(name: string, fallback: number, min: number, max: number): number {
+  const n = Number(process.env[name]);
+  return Number.isFinite(n) && n >= min ? Math.min(max, Math.round(n)) : fallback;
+}
+
+const batchSize = () => envInt("CLASSIFY_BATCH_SIZE", 15, 1, 20);
+const researchBatchSize = () => envInt("COMMUNITY_BATCH_SIZE", 5, 1, 10);
+
+/** Community research (Reddit, forums, reviews via web search) is on unless COMMUNITY_CHECK=off. */
+export function communityEnabled(): boolean {
+  return (process.env.COMMUNITY_CHECK ?? "").trim().toLowerCase() !== "off";
 }
 
 interface WorkerState {
@@ -19,14 +29,36 @@ interface WorkerState {
   pausedUntil: number | null;
   lastError: string | null;
   timer: ReturnType<typeof setInterval> | null;
+  /** How many more places the community search may look up before waiting for the next search. */
+  researchBudget: number;
 }
 
 const g = globalThis as unknown as { __halalWorker?: WorkerState };
-const state: WorkerState = (g.__halalWorker ??= { running: false, pausedUntil: null, lastError: null, timer: null });
+const state: WorkerState = (g.__halalWorker ??= {
+  running: false,
+  pausedUntil: null,
+  lastError: null,
+  timer: null,
+  researchBudget: 0,
+});
+state.researchBudget ??= 0;
 
 export function workerStatus() {
   const paused = state.pausedUntil && state.pausedUntil > Date.now() ? state.pausedUntil : null;
-  return { pausedUntil: paused, lastError: paused ? state.lastError : null };
+  return { pausedUntil: paused, lastError: paused ? state.lastError : null, researchActive: state.researchBudget > 0 };
+}
+
+/**
+ * Web searches cost far more usage than reading a website, so each search
+ * only allows a limited number of community lookups, nearest places first.
+ */
+export function grantResearchBudget(): void {
+  state.researchBudget = communityEnabled() ? envInt("COMMUNITY_MAX_PER_SEARCH", 40, 1, 500) : 0;
+}
+
+/** Where a place goes once the website check has left it unclear. */
+function afterUnclear(): "research" | "done" {
+  return communityEnabled() ? "research" : "done";
 }
 
 function fallbackUrl(row: PlaceRow): string | null {
@@ -71,10 +103,10 @@ async function gatherEvidence(row: PlaceRow): Promise<void> {
     db()
       .prepare(
         `UPDATE places SET label='unclear', confidence=0, evidence=?, source_url=?, certifier=NULL,
-           classified_by='no_evidence', status='done', evidence_json=NULL, attempts=0, last_error=NULL, checked_at=?
+           classified_by='no_evidence', status=?, evidence_json=NULL, attempts=0, last_error=NULL, checked_at=?
          WHERE id=?`,
       )
-      .run(why, hasSite && reached ? row.website : fallbackUrl(row), now, row.id);
+      .run(why, hasSite && reached ? row.website : fallbackUrl(row), afterUnclear(), now, row.id);
     return;
   }
 
@@ -158,7 +190,7 @@ async function classify(rows: PlaceRow[]): Promise<void> {
   const now = Date.now();
   const update = db().prepare(
     `UPDATE places SET label=?, confidence=?, evidence=?, source_url=?, certifier=?, classified_by='claude',
-       status='done', attempts=0, next_retry_at=NULL, last_error=NULL, checked_at=? WHERE id=?`,
+       status=?, attempts=0, next_retry_at=NULL, last_error=NULL, checked_at=? WHERE id=?`,
   );
   for (const r of rows) {
     const res = results.get(r.id);
@@ -166,7 +198,69 @@ async function classify(rows: PlaceRow[]): Promise<void> {
       markFailed(r, "Claude returned no answer for this place", false);
       continue;
     }
-    update.run(res.label, res.confidence, res.evidence, res.source_url ?? fallbackUrl(r), res.certifier, now, r.id);
+    update.run(
+      res.label, res.confidence, res.evidence, res.source_url ?? fallbackUrl(r), res.certifier,
+      res.label === "unclear" ? afterUnclear() : "done",
+      now, r.id,
+    );
+  }
+  state.lastError = null;
+  state.pausedUntil = null;
+}
+
+/** Step 3: ask what Reddit, forums, directories and reviews say about places that are still unclear. */
+async function research(rows: PlaceRow[]): Promise<void> {
+  const inputs: ResearchInput[] = rows.map((r) => ({
+    id: r.id, name: r.name, kind: r.kind, cuisine: r.cuisine, address: r.address, lat: r.lat, lon: r.lon,
+  }));
+
+  // A failed lookup leaves the place as it was; after a few tries it stops being queued.
+  const giveUpOrRequeue = db().prepare(
+    `UPDATE places SET attempts=attempts+1, last_error=?,
+       status=CASE WHEN attempts+1 >= ? THEN 'done' ELSE 'research' END,
+       community_checked_at=CASE WHEN attempts+1 >= ? THEN ? ELSE community_checked_at END
+     WHERE id=?`,
+  );
+  const fail = (r: PlaceRow, reason: string) =>
+    giveUpOrRequeue.run(reason, MAX_RESEARCH_ATTEMPTS, MAX_RESEARCH_ATTEMPTS, Date.now(), r.id);
+
+  let results;
+  try {
+    results = await researchBatch(inputs);
+  } catch (e) {
+    const limit = e instanceof ClaudeCliError && e.usageLimit;
+    const msg = e instanceof Error ? e.message : String(e);
+    console.error("[worker] community search failed:", msg);
+    state.lastError = msg;
+    state.pausedUntil = Date.now() + (limit ? LIMIT_PAUSE_MS : ERROR_PAUSE_MS);
+    for (const r of rows) fail(r, msg);
+    return;
+  }
+
+  const now = Date.now();
+  const found = db().prepare(
+    `UPDATE places SET label=?, confidence=?, evidence=?, source_url=?, certifier=?, classified_by=?,
+       status='done', attempts=0, last_error=NULL, checked_at=?, community_checked_at=? WHERE id=?`,
+  );
+  const nothing = db().prepare(
+    `UPDATE places SET evidence=?, status='done', attempts=0, last_error=NULL, community_checked_at=? WHERE id=?`,
+  );
+  for (const r of rows) {
+    const res = results.get(r.id);
+    if (!res) {
+      fail(r, "Claude returned no answer for this place");
+    } else if (res.label === "unclear") {
+      // Keep the website finding and add what the community search turned up (or didn't).
+      const prior = (r.evidence ?? "").replace(/\s*Community search:.*$/, "");
+      const note = res.evidence || "No reports were found.";
+      nothing.run(`${prior} Community search: ${note}`.trim().slice(0, 500), now, r.id);
+    } else {
+      found.run(
+        res.label, res.confidence, res.evidence, res.source_url, res.certifier,
+        res.basis === "community" ? "community" : "web_search",
+        now, now, r.id,
+      );
+    }
   }
   state.lastError = null;
   state.pausedUntil = null;
@@ -200,7 +294,22 @@ async function loop(): Promise<void> {
       }
     }
 
-    if (!morePending && !classified) return;
+    // Community research runs last, once the cheaper website checks have caught up.
+    let researched = false;
+    if (!paused && !morePending && !classified && state.researchBudget > 0 && communityEnabled()) {
+      const queued = db()
+        .prepare(`SELECT * FROM places WHERE status='research' ORDER BY priority LIMIT ?`)
+        .all(Math.min(researchBatchSize(), state.researchBudget)) as unknown as PlaceRow[];
+      if (queued.length) {
+        state.researchBudget -= queued.length;
+        await research(queued);
+        researched = true;
+      } else {
+        state.researchBudget = 0;
+      }
+    }
+
+    if (!morePending && !classified && !researched) return;
   }
 }
 
